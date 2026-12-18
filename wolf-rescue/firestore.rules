@@ -1,0 +1,98 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper: verifies that the signed-in user is an authorized sanctuary staff member.
+    // Supports either Firebase Auth custom claims (staff: true / admin: true)
+    // OR a matching staff_members/{uid} document with authorizationStatus == 'Authorized'.
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAuthorizedStaff() {
+      return isSignedIn() && (
+        request.auth.token.staff == true ||
+        request.auth.token.admin == true ||
+        (
+          exists(/databases/$(database)/documents/staff_members/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/staff_members/$(request.auth.uid)).data.authorizationStatus == 'Authorized'
+        )
+      );
+    }
+
+    // Public sanctuary profile summary (writable only by authorized staff)
+    match /wolf_profile/{profileId} {
+      allow read: if true;
+      allow create, update, delete: if isAuthorizedStaff();
+    }
+
+    // Sanctuary gallery metadata (publicly viewable, staff-managed)
+    match /gallery_images/{imageId} {
+      allow read: if true;
+      allow create, update, delete: if isAuthorizedStaff();
+    }
+
+    // Sensitive animal care, veterinary, and enrichment records: strictly authorized staff-only
+    match /daily_care_logs/{logId} {
+      allow read, write: if isAuthorizedStaff();
+    }
+
+    match /medical_records/{recordId} {
+      allow read, write: if isAuthorizedStaff();
+    }
+
+    match /enrichment_records/{recordId} {
+      allow read, write: if isAuthorizedStaff();
+    }
+
+    // Staff directory:
+    // - Authorized staff can read and manage all staff records.
+    // - Newly registered users can read ONLY their own staff_members/{uid} record
+    //   and create ONLY their own record strictly locked to 'Pending Verification'.
+    match /staff_members/{staffId} {
+      allow read: if isAuthorizedStaff() || (isSignedIn() && request.auth.uid == staffId);
+      allow create: if isAuthorizedStaff() || (
+        isSignedIn() &&
+        request.auth.uid == staffId &&
+        request.resource.data.keys().hasAll([
+          'staffName',
+          'role',
+          'contactDetails',
+          'authorizationStatus'
+        ]) &&
+        request.resource.data.staffName is string &&
+        request.resource.data.staffName.size() >= 2 &&
+        request.resource.data.staffName.size() <= 100 &&
+        request.resource.data.authorizationStatus == 'Pending Verification'
+      );
+      allow update, delete: if isAuthorizedStaff();
+    }
+
+    // Visitor safety acknowledgements: visitors may submit a validated acknowledgement,
+    // while reading, reviewing, editing, or deleting visitor records is restricted to staff.
+    match /visitor_records/{recordId} {
+      allow read, update, delete: if isAuthorizedStaff();
+      allow create: if (
+        request.resource.data.keys().hasAll([
+          'visitorName',
+          'visitDate',
+          'visitorCount',
+          'safetyAcknowledgement'
+        ]) &&
+        request.resource.data.visitorName is string &&
+        request.resource.data.visitorName.size() >= 2 &&
+        request.resource.data.visitorName.size() <= 100 &&
+        request.resource.data.visitDate is string &&
+        request.resource.data.visitorCount is int &&
+        request.resource.data.visitorCount >= 1 &&
+        request.resource.data.visitorCount <= 20 &&
+        request.resource.data.safetyAcknowledgement == true
+      );
+    }
+
+    // Deny all other collections by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

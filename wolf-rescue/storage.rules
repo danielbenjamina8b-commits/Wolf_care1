@@ -1,0 +1,33 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAuthorizedStaff() {
+      return request.auth != null && (
+        request.auth.token.staff == true ||
+        request.auth.token.admin == true ||
+        firestore.get(/databases/(default)/documents/staff_members/$(request.auth.uid)).data.authorizationStatus == 'Authorized'
+      );
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*');
+    }
+
+    match /wolf_profiles/{fileName} {
+      allow read: if true;
+      allow write: if isAuthorizedStaff() && isValidImageUpload();
+    }
+
+    match /sanctuary_gallery/{fileName} {
+      allow read: if true;
+      allow write: if isAuthorizedStaff() && isValidImageUpload();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
